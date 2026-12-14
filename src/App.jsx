@@ -1,25 +1,444 @@
-import React,{useState}from'react';import{CalendarDays,LayoutDashboard,Users,BookOpen,School,DoorOpen,WandSparkles,FileSpreadsheet,ShieldCheck,Download}from'lucide-react';import{findConflicts,generateSchedule}from'./scheduler';
-const days=['Senin','Selasa','Rabu','Kamis','Jumat'];
-const seed={teachers:[['t1','Ibu Sari'],['t2','Pak Budi'],['t3','Ibu Rina'],['t4','Pak Andi']],classes:[['c1','VII A'],['c2','VII B'],['c3','VIII A'],['c4','X A']],subjects:[['s1','Matematika'],['s2','Bahasa Indonesia'],['s3','IPA'],['s4','Bahasa Inggris']],rooms:[['r1','Ruang 1'],['r2','Ruang 2'],['r3','Lab IPA']]};
-const slots=days.flatMap((_,d)=>Array.from({length:[8,9,7,8,6][d]},(_,i)=>({day_of_week:d+1,slot_number:i+1,start_minute:420+i*45+(i>=4?30:0),end_minute:465+i*45+(i>=4?30:0)})));
-const time=n=>`${String(Math.floor(n/60)).padStart(2,'0')}:${String(n%60).padStart(2,'0')}`;
-export default function App(){
- const[data,setData]=useState(seed),[page,setPage]=useState('dashboard'),[lessons,setLessons]=useState([{id:'1',...slots[0],class_group_id:'c1',teacher_id:'t1',subject_id:'s1',room_id:'r1'},{id:'2',...slots[0],class_group_id:'c2',teacher_id:'t2',subject_id:'s2',room_id:'r2'}]),[modal,setModal]=useState(false),[msg,setMsg]=useState(''),[result,setResult]=useState(null);
- const names=(g,id)=>data[g].find(x=>x[0]===id)?.[1]||'-',conflicts=lessons.reduce((n,x,i)=>n+findConflicts(x,lessons.slice(i+1)).length,0);
- const [form,setForm]=useState({day_of_week:1,slot_number:1,class_group_id:'c1',teacher_id:'t1',subject_id:'s1',room_id:'r1'});
- const add=()=>{const s=slots.find(x=>x.day_of_week===+form.day_of_week&&x.slot_number===+form.slot_number);if(!s)return setMsg('Slot tidak tersedia.');const c={...s,...form,day_of_week:+form.day_of_week,slot_number:+form.slot_number,id:crypto.randomUUID()};const bad=findConflicts(c,lessons);if(bad.length)return setMsg('Bentrok: '+[...new Set(bad.map(x=>x.type))].join(', '));setLessons(v=>[...v,c]);setModal(false);setMsg('Jadwal berhasil ditambahkan.')}
- const gen=()=>{const assignments=[{id:'a1',teacher_id:'t1',class_group_id:'c1',subject_id:'s1',room_id:'r1',periods_per_week:4},{id:'a2',teacher_id:'t2',class_group_id:'c1',subject_id:'s2',room_id:'r1',periods_per_week:3},{id:'a3',teacher_id:'t3',class_group_id:'c2',subject_id:'s3',room_id:'r3',periods_per_week:3}];const r=generateSchedule({assignments,daySlots:slots,existing:lessons});setResult(r);if(r.success)setLessons(v=>[...v,...r.schedules.map(x=>({...x,id:crypto.randomUUID()}))])}
- const exportCsv=()=>{const rows=[['Hari','JP','Kelas','Mapel','Guru','Ruangan'],...lessons.map(x=>[days[x.day_of_week-1],x.slot_number,names('classes',x.class_group_id),names('subjects',x.subject_id),names('teachers',x.teacher_id),names('rooms',x.room_id)])];const a=document.createElement('a');a.href=URL.createObjectURL(new Blob(['\\ufeff'+rows.map(r=>r.join(',')).join('\\n')],{type:'text/csv'}));a.download='jadwal-sipab.csv';a.click()}
- const menu=[['dashboard','Dashboard',LayoutDashboard],['schedule','Jadwal Pelajaran',CalendarDays],['teachers','Data Guru',Users],['classes','Data Kelas',School],['subjects','Mata Pelajaran',BookOpen],['rooms','Ruangan',DoorOpen],['generator','Jadwal Otomatis',WandSparkles],['reports','Laporan',FileSpreadsheet]];
- const title=menu.find(x=>x[0]===page)?.[1];
- const grid=<div className="scroll"><table><thead><tr><th>JP</th>{days.map(d=><th key={d}>{d}</th>)}</tr></thead><tbody>{Array.from({length:9},(_,i)=><tr key={i}><th>{i+1}</th>{days.map((d,di)=>{const x=lessons.find(l=>l.day_of_week===di+1&&l.slot_number===i+1);return <td key={d}>{x?<b>{names('classes',x.class_group_id)}<small>{names('subjects',x.subject_id)} · {names('teachers',x.teacher_id)}</small></b>:<button className="empty" onClick={()=>{setForm(v=>({...v,day_of_week:di+1,slot_number:i+1}));setModal(true)}}>＋</button>}</td>})}</tr>)}</tbody></table></div>;
- const entity=page==='teachers'?'teachers':page==='classes'?'classes':page==='subjects'?'subjects':'rooms';
- return <div className="app"><aside><div className="brand">◷ <span>SIPAB<small>SMART SCHOOL SCHEDULER</small></span></div><p>MENU UTAMA</p>{menu.map(([id,label,I])=><button className={page===id?'active':''} onClick={()=>setPage(id)} key={id}><I size={16}/>{label}</button>)}</aside><main><header><div><small>SISTEM INFORMASI PENJADWALAN</small><h1>{title}</h1><p>Sekolah Contoh · Tahun Pelajaran 2026/2027</p></div><span>● MODE DEMO</span></header>{msg&&<div className="msg">{msg}<button onClick={()=>setMsg('')}>×</button></div>}
- {page==='dashboard'&&<><div className="stats">{[['Guru',data.teachers.length],['Rombel',data.classes.length],['Jadwal',lessons.length],['Konflik',conflicts]].map(x=><article><small>{x[0]}</small><strong>{x[1]}</strong></article>)}</div><section className="hero"><small>SMART SCHOOL SCHEDULER</small><h2>Atur jadwal lebih mudah.<br/>Hindari bentrok sejak awal.</h2><p>Kelola pembelajaran SD, SMP, dan SMA dalam satu sistem.</p><button onClick={()=>setPage('generator')}>Susun jadwal otomatis →</button></section><section><h2>Pratinjau jadwal mingguan</h2>{grid}</section></>}
- {page==='schedule'&&<section><div className="heading"><h2>Jadwal pembelajaran</h2><button onClick={()=>setModal(true)}>＋ Tambah jadwal</button></div>{grid}</section>}
- {['teachers','classes','subjects','rooms'].includes(page)&&<section><div className="heading"><h2>{title}</h2><button onClick={()=>{const n=prompt('Masukkan nama:');if(n)setData(v=>({...v,[entity]:[...v[entity],[crypto.randomUUID(),n]]}))}}>＋ Tambah</button></div>{data[entity].map((x,i)=><p className="line">{i+1}. {x[1]}</p>)}</section>}
- {page==='generator'&&<section><h2>Generator jadwal otomatis</h2><p>Backtracking mencari slot yang memenuhi ketersediaan guru, kelas, dan ruangan.</p><button onClick={gen}>✧ Jalankan algoritma</button>{result&&<div className="msg">{result.message} · {result.nodes} langkah pencarian</div>}</section>}
- {page==='reports'&&<section><h2>Laporan jadwal</h2><p>Total sesi: {lessons.length} · Konflik: {conflicts}</p><button onClick={exportCsv}><Download size={15}/> Unduh CSV</button></section>}
- <footer>SIPAB Prototype 0.1 · Data demo belum tersimpan di Supabase.</footer></main>
- {modal&&<div className="overlay"><div className="dialog"><h2>Tambah jadwal</h2><div className="form">{[['day_of_week','Hari',days.map((d,i)=>[i+1,d])],['slot_number','Jam pelajaran',slots.filter(s=>s.day_of_week===+form.day_of_week).map(s=>[s.slot_number,`JP ${s.slot_number} (${time(s.start_minute)}–${time(s.end_minute)})`])],['class_group_id','Kelas',data.classes],['teacher_id','Guru',data.teachers],['subject_id','Mapel',data.subjects],['room_id','Ruangan',data.rooms]].map(([k,l,opts])=><label>{l}<select value={form[k]} onChange={e=>setForm(v=>({...v,[k]:e.target.value}))}>{opts.map(o=><option value={o[0]}>{o[1]}</option>)}</select></label>)}</div><div className="actions"><button className="light" onClick={()=>setModal(false)}>Batal</button><button onClick={add}>Periksa & simpan</button></div></div></div>}</div>
+
+import React, { useEffect, useState } from 'react';
+import { supabase } from './supabase';
+import {
+  LayoutDashboard, CalendarDays, Users, BookOpen,
+  School, DoorOpen, WandSparkles, FileSpreadsheet,
+  LogOut, ShieldCheck
+} from 'lucide-react';
+
+const menu = [
+  ['dashboard', 'Dashboard', LayoutDashboard],
+  ['schedule', 'Jadwal Pelajaran', CalendarDays],
+  ['teachers', 'Data Guru', Users],
+  ['classes', 'Data Kelas', School],
+  ['subjects', 'Mata Pelajaran', BookOpen],
+  ['rooms', 'Ruangan', DoorOpen],
+  ['generator', 'Jadwal Otomatis', WandSparkles],
+  ['reports', 'Laporan', FileSpreadsheet]
+];
+
+export default function App() {
+  const [user, setUser] = useState(null);
+  const [school, setSchool] = useState(null);
+  const [role, setRole] = useState('');
+  const [counts, setCounts] = useState({
+    teachers: 0,
+    classes: 0,
+    schedules: 0,
+    conflicts: '-'
+  });
+
+  const [page, setPage] = useState('dashboard');
+  const [email, setEmail] = useState('');
+  const [password, setPassword] = useState('');
+  const [loading, setLoading] = useState(true);
+  const [busy, setBusy] = useState(false);
+  const [message, setMessage] = useState('');
+
+  // Memeriksa sesi login
+  useEffect(() => {
+    supabase.auth.getSession().then(({ data, error }) => {
+      if (error) setMessage(error.message);
+      setUser(data?.session?.user ?? null);
+      setLoading(false);
+    });
+
+    const { data: listener } =
+      supabase.auth.onAuthStateChange((_event, session) => {
+        setUser(session?.user ?? null);
+      });
+
+    return () => listener.subscription.unsubscribe();
+  }, []);
+
+  // Mengambil sekolah dan role pengguna
+  useEffect(() => {
+    if (!user) {
+      setSchool(null);
+      setRole('');
+      return;
+    }
+
+    let active = true;
+
+    async function loadSchool() {
+      setLoading(true);
+      setMessage('');
+
+      const { data: memberships, error } = await supabase
+        .from('school_members')
+        .select('school_id, role')
+        .eq('user_id', user.id)
+        .limit(1);
+
+      if (!active) return;
+
+      if (error) {
+        setMessage('Gagal memeriksa keanggotaan: ' + error.message);
+        setLoading(false);
+        return;
+      }
+
+      if (!memberships?.length) {
+        setMessage(
+          'Akun belum terhubung dengan sekolah. Hubungi administrator.'
+        );
+        setLoading(false);
+        return;
+      }
+
+      const membership = memberships[0];
+
+      const { data: schoolData, error: schoolError } =
+        await supabase
+          .from('schools')
+          .select('id, name')
+          .eq('id', membership.school_id)
+          .single();
+
+      if (!active) return;
+
+      if (schoolError) {
+        setMessage('Gagal mengambil data sekolah: ' + schoolError.message);
+        setLoading(false);
+        return;
+      }
+
+      setSchool(schoolData);
+      setRole(membership.role);
+      setLoading(false);
+    }
+
+    loadSchool();
+
+    return () => {
+      active = false;
+    };
+  }, [user]);
+
+  // Mengambil statistik dashboard dari database
+  useEffect(() => {
+    if (!user || !school) return;
+
+    let active = true;
+
+    async function loadDashboard() {
+      const tables = [
+        'teachers',
+        'class_groups',
+        'schedules'
+      ];
+
+      const results = await Promise.all(
+        tables.map(table =>
+          supabase
+            .from(table)
+            .select('*', { count: 'exact', head: true })
+            .eq('school_id', school.id)
+        )
+      );
+
+      if (!active) return;
+
+      const failed = results.find(result => result.error);
+
+      if (failed) {
+        setMessage('Gagal mengambil statistik: ' + failed.error.message);
+        return;
+      }
+
+      setCounts({
+        teachers: results[0].count ?? 0,
+        classes: results[1].count ?? 0,
+        schedules: results[2].count ?? 0,
+        conflicts: '-'
+      });
+    }
+
+    loadDashboard();
+
+    return () => {
+      active = false;
+    };
+  }, [user, school]);
+
+  // Login
+  async function handleLogin(e) {
+    e.preventDefault();
+    setBusy(true);
+    setMessage('');
+
+    const { error } = await supabase.auth.signInWithPassword({
+      email: email.trim(),
+      password
+    });
+
+    if (error) {
+      setMessage('Login gagal: ' + error.message);
+    }
+
+    setBusy(false);
+  }
+
+  // Logout
+  async function handleLogout() {
+    const { error } = await supabase.auth.signOut();
+
+    if (error) {
+      setMessage(error.message);
+    } else {
+      setSchool(null);
+      setRole('');
+      setPage('dashboard');
+    }
+  }
+
+  if (loading) {
+    return (
+      <div style={centerStyle}>
+        <h2>SIPAB</h2>
+        <p>Menghubungkan ke database...</p>
+      </div>
+    );
+  }
+
+  // Halaman login
+  if (!user) {
+    return (
+      <div style={loginPageStyle}>
+        <form onSubmit={handleLogin} style={loginCardStyle}>
+          <div style={{ fontSize: 38, marginBottom: 8 }}>◷</div>
+          <h1 style={{ margin: 0 }}>SIPAB</h1>
+          <p style={{ color: '#718096', marginBottom: 28 }}>
+            SMART SCHOOL SCHEDULER
+          </p>
+
+          <h2 style={{ textAlign: 'left' }}>Login Admin</h2>
+
+          <label style={labelStyle}>Email</label>
+          <input
+            type="email"
+            value={email}
+            onChange={e => setEmail(e.target.value)}
+            placeholder="Masukkan email"
+            required
+            style={inputStyle}
+          />
+
+          <label style={labelStyle}>Password</label>
+          <input
+            type="password"
+            value={password}
+            onChange={e => setPassword(e.target.value)}
+            placeholder="Masukkan password"
+            required
+            style={inputStyle}
+          />
+
+          {message && (
+            <p style={errorStyle}>{message}</p>
+          )}
+
+          <button
+            type="submit"
+            disabled={busy}
+            style={loginButtonStyle}
+          >
+            {busy ? 'Memeriksa akun...' : 'Masuk ke SIPAB'}
+          </button>
+
+          <small style={{ color: '#718096', display: 'block', marginTop: 22 }}>
+            Sistem Informasi Penjadwalan Sekolah
+          </small>
+        </form>
+      </div>
+    );
+  }
+
+  // Pemeriksaan keanggotaan sekolah
+  if (!school) {
+    return (
+      <div style={centerStyle}>
+        <h2>SIPAB</h2>
+        <p>{message || 'Memeriksa akses sekolah...'}</p>
+        <button onClick={handleLogout}>Keluar</button>
+      </div>
+    );
+  }
+
+  const title = menu.find(item => item[0] === page)?.[1];
+
+  return (
+    <div className="app">
+      <aside>
+        <div className="brand">
+          ◷ <span>SIPAB<small>SMART SCHOOL SCHEDULER</small></span>
+        </div>
+
+        <p>MENU UTAMA</p>
+
+        {menu.map(([id, label, Icon]) => (
+          <button
+            key={id}
+            className={page === id ? 'active' : ''}
+            onClick={() => setPage(id)}
+          >
+            <Icon size={16} />
+            {label}
+          </button>
+        ))}
+
+        <div style={{ marginTop: 30, padding: 10 }}>
+          <ShieldCheck size={16} />
+          <small style={{ display: 'block', marginTop: 5 }}>
+            Role: {role.toUpperCase()}
+          </small>
+        </div>
+      </aside>
+
+      <main>
+        <header>
+          <div>
+            <small>SISTEM INFORMASI PENJADWALAN</small>
+            <h1>{title}</h1>
+            <p>{school.name}</p>
+          </div>
+
+          <button onClick={handleLogout}>
+            <LogOut size={15} /> Keluar
+          </button>
+        </header>
+
+        {message && (
+          <div className="msg">{message}</div>
+        )}
+
+        {page === 'dashboard' && (
+          <>
+            <div className="stats">
+              {[
+                ['Guru', counts.teachers],
+                ['Rombel', counts.classes],
+                ['Jadwal', counts.schedules],
+                ['Konflik', counts.conflicts]
+              ].map(([label, value]) => (
+                <article key={label}>
+                  <small>{label}</small>
+                  <strong>{value}</strong>
+                </article>
+              ))}
+            </div>
+
+            <section className="hero">
+              <small>SMART SCHOOL SCHEDULER</small>
+              <h2>
+                Atur jadwal lebih mudah.
+                <br />
+                Hindari bentrok sejak awal.
+              </h2>
+              <p>
+                Selamat datang di sistem penjadwalan sekolah.
+              </p>
+              <button onClick={() => setPage('schedule')}>
+                Lihat jadwal →
+              </button>
+            </section>
+
+            <section>
+              <h2>Informasi Sekolah</h2>
+              <p><b>Nama sekolah:</b> {school.name}</p>
+              <p><b>Email pengguna:</b> {user.email}</p>
+              <p><b>Hak akses:</b> {role}</p>
+              <p>
+                <b>Status koneksi:</b>{' '}
+                <span style={{ color: 'green' }}>Terhubung</span>
+              </p>
+            </section>
+          </>
+        )}
+
+        {page !== 'dashboard' && (
+          <section>
+            <h2>{title}</h2>
+            <p>
+              Modul ini akan kita hubungkan dengan tabel Supabase
+              pada tahap integrasi berikutnya.
+            </p>
+          </section>
+        )}
+
+        <footer>
+          SIPAB · Connected to Supabase
+        </footer>
+      </main>
+    </div>
+  );
 }
+
+const centerStyle = {
+  minHeight: '100vh',
+  display: 'flex',
+  flexDirection: 'column',
+  justifyContent: 'center',
+  alignItems: 'center',
+  fontFamily: 'Arial, sans-serif'
+};
+
+const loginPageStyle = {
+  minHeight: '100vh',
+  background: '#eff7f3',
+  display: 'flex',
+  alignItems: 'center',
+  justifyContent: 'center',
+  padding: 20,
+  fontFamily: 'Arial, sans-serif'
+};
+
+const loginCardStyle = {
+  background: 'white',
+  width: '100%',
+  maxWidth: 400,
+  padding: 35,
+  borderRadius: 16,
+  boxShadow: '0 8px 35px rgba(0,0,0,0.08)',
+  boxSizing: 'border-box'
+};
+
+const labelStyle = {
+  display: 'block',
+  textAlign: 'left',
+  marginTop: 18,
+  marginBottom: 7,
+  fontWeight: 600
+};
+
+const inputStyle = {
+  width: '100%',
+  padding: 13,
+  border: '1px solid #d8e0dc',
+  borderRadius: 7,
+  boxSizing: 'border-box',
+  fontSize: 15
+};
+
+const loginButtonStyle = {
+  width: '100%',
+  padding: 14,
+  marginTop: 22,
+  background: '#17634c',
+  color: 'white',
+  border: 0,
+  borderRadius: 7,
+  cursor: 'pointer',
+  fontWeight: 600,
+  fontSize: 15
+};
+
+const errorStyle = {
+  color: '#c53030',
+  background: '#fff5f5',
+  padding: 10,
+  borderRadius: 6,
+  fontSize: 13
+};
