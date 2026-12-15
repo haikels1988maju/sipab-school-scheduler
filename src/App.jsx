@@ -10,6 +10,7 @@ import {
 const menu = [
   ['dashboard', 'Dashboard', LayoutDashboard],
   ['schedule', 'Jadwal Pelajaran', CalendarDays],
+  ['academic_years', 'Tahun Akademik', CalendarDays],
   ['teachers', 'Data Guru', Users],
   ['classes', 'Data Kelas', School],
   ['subjects', 'Mata Pelajaran', BookOpen],
@@ -33,6 +34,14 @@ export default function App() {
   });
 
   const [teachers, setTeachers] = useState([]);
+  const [academicYears, setAcademicYears] = useState([]);
+  const [academicYearLoading, setAcademicYearLoading] = useState(false);
+  const [academicSearch, setAcademicSearch] = useState('');
+  const [academicModal, setAcademicModal] = useState(false);
+  const [academicEditing, setAcademicEditing] = useState(null);
+  const [academicForm, setAcademicForm] = useState({
+    name: '', starts_on: '', ends_on: '', is_active: false
+  });
   const [page, setPage] = useState('dashboard');
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
@@ -179,6 +188,153 @@ export default function App() {
       loadTeachers();
     }
   }, [school, page]);
+
+  // LOAD ACADEMIC YEARS
+  async function loadAcademicYears() {
+    if (!school) return;
+
+    setAcademicYearLoading(true);
+    setMessage('');
+
+    const { data, error } = await supabase
+      .from('academic_years')
+      .select('id, name, starts_on, ends_on, is_active')
+      .eq('school_id', school.id)
+      .order('starts_on', { ascending: false });
+
+    if (error) {
+      setMessage('Gagal mengambil tahun akademik: ' + error.message);
+    } else {
+      setAcademicYears(data || []);
+    }
+
+    setAcademicYearLoading(false);
+  }
+
+  useEffect(() => {
+    if (school && page === 'academic_years') loadAcademicYears();
+  }, [school, page]);
+
+  function openAcademicAdd() {
+    setAcademicEditing(null);
+    setAcademicForm({ name: '', starts_on: '', ends_on: '', is_active: false });
+    setAcademicModal(true);
+    setMessage('');
+  }
+
+  function openAcademicEdit(item) {
+    setAcademicEditing(item);
+    setAcademicForm({
+      name: item.name || '',
+      starts_on: item.starts_on || '',
+      ends_on: item.ends_on || '',
+      is_active: Boolean(item.is_active)
+    });
+    setAcademicModal(true);
+    setMessage('');
+  }
+
+  async function saveAcademicYear(e) {
+    e.preventDefault();
+
+    if (role !== 'admin') {
+      setMessage('Hanya admin sekolah yang boleh membuat atau mengubah tahun akademik.');
+      return;
+    }
+
+    const name = academicForm.name.trim();
+    if (!name) {
+      setMessage('Nama tahun akademik wajib diisi.');
+      return;
+    }
+    if (academicForm.starts_on && academicForm.ends_on &&
+        academicForm.ends_on < academicForm.starts_on) {
+      setMessage('Tanggal akhir tidak boleh lebih awal daripada tanggal mulai.');
+      return;
+    }
+
+    setBusy(true);
+    setMessage('');
+
+    const payload = {
+      name,
+      starts_on: academicForm.starts_on || null,
+      ends_on: academicForm.ends_on || null,
+      is_active: academicForm.is_active
+    };
+
+    // Pastikan hanya satu tahun akademik aktif untuk satu sekolah.
+    // Indeks unik parsial pada SQL menjadi pengaman terakhir di database.
+    let error = null;
+    if (payload.is_active) {
+      let deactivate = supabase
+        .from('academic_years')
+        .update({ is_active: false })
+        .eq('school_id', school.id)
+        .eq('is_active', true);
+
+      if (academicEditing) deactivate = deactivate.neq('id', academicEditing.id);
+      const result = await deactivate;
+      error = result.error;
+    }
+
+    if (!error) {
+      if (academicEditing) {
+        ({ error } = await supabase
+          .from('academic_years')
+          .update(payload)
+          .eq('id', academicEditing.id)
+          .eq('school_id', school.id));
+      } else {
+        ({ error } = await supabase
+          .from('academic_years')
+          .insert({ ...payload, school_id: school.id }));
+      }
+    }
+
+    if (error) {
+      setMessage('Gagal menyimpan tahun akademik: ' + error.message);
+    } else {
+      setAcademicModal(false);
+      setAcademicEditing(null);
+      setMessage(academicEditing
+        ? 'Tahun akademik berhasil diperbarui.'
+        : 'Tahun akademik berhasil ditambahkan.');
+      await loadAcademicYears();
+    }
+
+    setBusy(false);
+  }
+
+  async function deleteAcademicYear(item) {
+    if (role !== 'admin') {
+      setMessage('Hanya admin sekolah yang boleh menghapus tahun akademik.');
+      return;
+    }
+
+    const confirmed = window.confirm(
+      `Hapus tahun akademik ${item.name}? Data kelas atau jadwal yang terhubung dapat mencegah penghapusan.`
+    );
+    if (!confirmed) return;
+
+    setBusy(true);
+    setMessage('');
+
+    const { error } = await supabase
+      .from('academic_years')
+      .delete()
+      .eq('id', item.id)
+      .eq('school_id', school.id);
+
+    if (error) {
+      setMessage('Gagal menghapus tahun akademik: ' + error.message);
+    } else {
+      setMessage('Tahun akademik berhasil dihapus.');
+      await loadAcademicYears();
+    }
+
+    setBusy(false);
+  }
 
   // LOGIN
   async function handleLogin(e) {
@@ -382,6 +538,10 @@ export default function App() {
       .includes(search.toLowerCase())
   );
 
+  const filteredAcademicYears = academicYears.filter(item =>
+    item.name.toLowerCase().includes(academicSearch.toLowerCase())
+  );
+
   return (
     <div className="app">
       <aside>
@@ -461,6 +621,157 @@ export default function App() {
               <p><b>Status koneksi:</b> Terhubung</p>
             </section>
           </>
+        )}
+
+        {/* TAHUN AKADEMIK */}
+        {page === 'academic_years' && (
+          <section>
+            <div className="heading">
+              <div>
+                <h2>Daftar Tahun Akademik</h2>
+                <p>Kelola periode pembelajaran sekolah. Hanya admin sekolah yang dapat mengubah data.</p>
+              </div>
+              {role === 'admin' && (
+                <button onClick={openAcademicAdd}>
+                  <Plus size={15} /> Tambah Tahun Akademik
+                </button>
+              )}
+            </div>
+
+            <div style={{
+              display: 'flex', alignItems: 'center', gap: 9,
+              border: '1px solid #e2e8f0', borderRadius: 8,
+              padding: '9px 12px', marginBottom: 18
+            }}>
+              <Search size={17} color="#64748b" />
+              <input
+                value={academicSearch}
+                onChange={e => setAcademicSearch(e.target.value)}
+                placeholder="Cari tahun akademik..."
+                style={{ border: 0, outline: 0, width: '100%', fontSize: 12 }}
+              />
+            </div>
+
+            {academicYearLoading ? (
+              <p>Memuat tahun akademik...</p>
+            ) : (
+              <div className="scroll">
+                <table>
+                  <thead>
+                    <tr>
+                      <th>No.</th>
+                      <th>Tahun Akademik</th>
+                      <th>Tanggal Mulai</th>
+                      <th>Tanggal Selesai</th>
+                      <th>Status</th>
+                      {role === 'admin' && <th>Aksi</th>}
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {filteredAcademicYears.map((item, i) => (
+                      <tr key={item.id}>
+                        <td>{i + 1}</td>
+                        <td><b>{item.name}</b></td>
+                        <td>{item.starts_on || '-'}</td>
+                        <td>{item.ends_on || '-'}</td>
+                        <td>
+                          <span style={{
+                            color: item.is_active ? '#15803d' : '#64748b',
+                            background: item.is_active ? '#dcfce7' : '#f1f5f9',
+                            padding: '5px 9px', borderRadius: 20, fontSize: 10
+                          }}>
+                            {item.is_active ? 'Aktif' : 'Tidak aktif'}
+                          </span>
+                        </td>
+                        {role === 'admin' && (
+                          <td>
+                            <div style={{ display: 'flex', gap: 7 }}>
+                              <button title="Edit" onClick={() => openAcademicEdit(item)} disabled={busy}>
+                                <Pencil size={14} />
+                              </button>
+                              <button title="Hapus" onClick={() => deleteAcademicYear(item)} disabled={busy} style={{ background: '#dc2626' }}>
+                                <Trash2 size={14} />
+                              </button>
+                            </div>
+                          </td>
+                        )}
+                      </tr>
+                    ))}
+                    {filteredAcademicYears.length === 0 && (
+                      <tr>
+                        <td colSpan={role === 'admin' ? 6 : 5} style={{ textAlign: 'center', padding: 30 }}>
+                          {academicSearch ? 'Tahun akademik tidak ditemukan.' : 'Belum ada tahun akademik. Silakan tambahkan.'}
+                        </td>
+                      </tr>
+                    )}
+                  </tbody>
+                </table>
+              </div>
+            )}
+
+            <button onClick={loadAcademicYears} disabled={academicYearLoading || busy} style={{ marginTop: 15 }}>
+              Muat ulang data
+            </button>
+          </section>
+        )}
+
+        {/* FORM TAHUN AKADEMIK */}
+        {academicModal && (
+          <div className="overlay">
+            <form className="dialog" onSubmit={saveAcademicYear}>
+              <div className="heading">
+                <h2>{academicEditing ? 'Edit Tahun Akademik' : 'Tambah Tahun Akademik'}</h2>
+                <button type="button" className="light" onClick={() => setAcademicModal(false)}>
+                  <X size={16} />
+                </button>
+              </div>
+              <div className="form">
+                <label>
+                  Nama Tahun Akademik *
+                  <input
+                    value={academicForm.name}
+                    onChange={e => setAcademicForm(v => ({ ...v, name: e.target.value }))}
+                    placeholder="Contoh: 2026/2027"
+                    required
+                    style={inputStyle}
+                  />
+                </label>
+                <label>
+                  Tanggal Mulai
+                  <input
+                    type="date"
+                    value={academicForm.starts_on}
+                    onChange={e => setAcademicForm(v => ({ ...v, starts_on: e.target.value }))}
+                    style={inputStyle}
+                  />
+                </label>
+                <label>
+                  Tanggal Selesai
+                  <input
+                    type="date"
+                    value={academicForm.ends_on}
+                    onChange={e => setAcademicForm(v => ({ ...v, ends_on: e.target.value }))}
+                    min={academicForm.starts_on || undefined}
+                    style={inputStyle}
+                  />
+                </label>
+                <label>
+                  Status Tahun Akademik
+                  <select
+                    value={String(academicForm.is_active)}
+                    onChange={e => setAcademicForm(v => ({ ...v, is_active: e.target.value === 'true' }))}
+                  >
+                    <option value="false">Tidak aktif</option>
+                    <option value="true">Aktif</option>
+                  </select>
+                </label>
+              </div>
+              <div className="actions">
+                <button type="button" className="light" onClick={() => setAcademicModal(false)}>Batal</button>
+                <button type="submit" disabled={busy}>{busy ? 'Menyimpan...' : 'Simpan Tahun Akademik'}</button>
+              </div>
+            </form>
+          </div>
         )}
 
         {/* DATA GURU */}
@@ -644,7 +955,7 @@ export default function App() {
           </div>
         )}
 
-        {page !== 'dashboard' && page !== 'teachers' && (
+        {page !== 'dashboard' && page !== 'teachers' && page !== 'academic_years' && (
           <section>
             <h2>{title}</h2>
             <p>Modul ini akan diaktifkan pada tahap integrasi berikutnya.</p>
