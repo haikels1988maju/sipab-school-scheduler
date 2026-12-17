@@ -24,6 +24,12 @@ const initialForm = {
   is_active: true
 };
 
+const initialSubjectForm = {
+  subject_code: '',
+  name: '',
+  level: 'SMK'
+};
+
 export default function App() {
   const [user, setUser] = useState(null);
   const [school, setSchool] = useState(null);
@@ -33,6 +39,12 @@ export default function App() {
   });
 
   const [teachers, setTeachers] = useState([]);
+  const [subjects, setSubjects] = useState([]);
+  const [subjectLoading, setSubjectLoading] = useState(false);
+  const [subjectSearch, setSubjectSearch] = useState('');
+  const [subjectModal, setSubjectModal] = useState(false);
+  const [subjectEditing, setSubjectEditing] = useState(null);
+  const [subjectForm, setSubjectForm] = useState(initialSubjectForm);
   const [classGroups, setClassGroups] = useState([]);
   const [classLoading, setClassLoading] = useState(false);
   const [classSearch, setClassSearch] = useState('');
@@ -615,6 +627,128 @@ export default function App() {
     setBusy(false);
   }
 
+  // LOAD SUBJECTS
+  async function loadSubjects() {
+    if (!school) return;
+
+    setSubjectLoading(true);
+    setMessage('');
+
+    const { data, error } = await supabase
+      .from('subjects')
+      .select('id, subject_code, name, level')
+      .eq('school_id', school.id)
+      .order('level', { ascending: true })
+      .order('name', { ascending: true });
+
+    if (error) {
+      setMessage('Gagal mengambil mata pelajaran: ' + error.message);
+    } else {
+      setSubjects(data || []);
+    }
+
+    setSubjectLoading(false);
+  }
+
+  useEffect(() => {
+    if (school && page === 'subjects') loadSubjects();
+  }, [school, page]);
+
+  function openSubjectAdd() {
+    setSubjectEditing(null);
+    setSubjectForm(initialSubjectForm);
+    setSubjectModal(true);
+    setMessage('');
+  }
+
+  function openSubjectEdit(item) {
+    setSubjectEditing(item);
+    setSubjectForm({
+      subject_code: item.subject_code || '',
+      name: item.name || '',
+      level: item.level || 'SMK'
+    });
+    setSubjectModal(true);
+    setMessage('');
+  }
+
+  async function saveSubject(e) {
+    e.preventDefault();
+
+    if (role !== 'admin') {
+      setMessage('Hanya admin sekolah yang dapat mengelola mata pelajaran.');
+      return;
+    }
+
+    if (!subjectForm.name.trim()) {
+      setMessage('Nama mata pelajaran wajib diisi.');
+      return;
+    }
+
+    setBusy(true);
+    setMessage('');
+
+    const payload = {
+      subject_code: subjectForm.subject_code.trim() || null,
+      name: subjectForm.name.trim(),
+      level: subjectForm.level
+    };
+
+    let error;
+    if (subjectEditing) {
+      ({ error } = await supabase
+        .from('subjects')
+        .update(payload)
+        .eq('id', subjectEditing.id)
+        .eq('school_id', school.id));
+    } else {
+      ({ error } = await supabase
+        .from('subjects')
+        .insert({ ...payload, school_id: school.id }));
+    }
+
+    if (error) {
+      setMessage('Gagal menyimpan mata pelajaran: ' + error.message);
+    } else {
+      setSubjectModal(false);
+      setSubjectEditing(null);
+      setSubjectForm(initialSubjectForm);
+      setMessage(subjectEditing
+        ? 'Mata pelajaran berhasil diperbarui.'
+        : 'Mata pelajaran berhasil ditambahkan.');
+      await loadSubjects();
+    }
+
+    setBusy(false);
+  }
+
+  async function deleteSubject(item) {
+    if (role !== 'admin') {
+      setMessage('Hanya admin sekolah yang dapat menghapus mata pelajaran.');
+      return;
+    }
+
+    if (!window.confirm(`Hapus mata pelajaran ${item.name}?`)) return;
+
+    setBusy(true);
+    setMessage('');
+
+    const { error } = await supabase
+      .from('subjects')
+      .delete()
+      .eq('id', item.id)
+      .eq('school_id', school.id);
+
+    if (error) {
+      setMessage('Gagal menghapus mata pelajaran: ' + error.message);
+    } else {
+      setMessage('Mata pelajaran berhasil dihapus.');
+      await loadSubjects();
+    }
+
+    setBusy(false);
+  }
+
   // DELETE TEACHER
   async function deleteTeacher(teacher) {
     if (role !== 'admin') {
@@ -705,6 +839,12 @@ export default function App() {
     `${t.full_name} ${t.teacher_code || ''}`
       .toLowerCase()
       .includes(search.toLowerCase())
+  );
+
+  const filteredSubjects = subjects.filter(item =>
+    `${item.subject_code || ''} ${item.name} ${item.level}`
+      .toLowerCase()
+      .includes(subjectSearch.toLowerCase())
   );
 
   const filteredAcademicYears = academicYears.filter(item =>
@@ -799,6 +939,147 @@ export default function App() {
               <p><b>Status koneksi:</b> Terhubung</p>
             </section>
           </>
+        )}
+
+        {/* DATA MATA PELAJARAN */}
+        {page === 'subjects' && (
+          <section>
+            <div className="heading">
+              <div>
+                <h2>Daftar Mata Pelajaran</h2>
+                <p>Total {subjects.length} mata pelajaran terdaftar.</p>
+              </div>
+              {role === 'admin' && (
+                <button onClick={openSubjectAdd}>
+                  <Plus size={15} /> Tambah Mata Pelajaran
+                </button>
+              )}
+            </div>
+
+            <div style={{
+              display: 'flex', alignItems: 'center', gap: 9,
+              border: '1px solid #e2e8f0', borderRadius: 8,
+              padding: '9px 12px', marginBottom: 18
+            }}>
+              <Search size={17} color="#64748b" />
+              <input
+                value={subjectSearch}
+                onChange={e => setSubjectSearch(e.target.value)}
+                placeholder="Cari kode, nama mata pelajaran, atau jenjang..."
+                style={{ border: 0, outline: 0, width: '100%', fontSize: 12 }}
+              />
+            </div>
+
+            {subjectLoading ? (
+              <p>Memuat mata pelajaran...</p>
+            ) : (
+              <div className="scroll">
+                <table>
+                  <thead>
+                    <tr>
+                      <th>No.</th>
+                      <th>Kode Mapel</th>
+                      <th>Nama Mata Pelajaran</th>
+                      <th>Jenjang</th>
+                      {role === 'admin' && <th>Aksi</th>}
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {filteredSubjects.map((item, i) => (
+                      <tr key={item.id}>
+                        <td>{i + 1}</td>
+                        <td>{item.subject_code || '-'}</td>
+                        <td><b>{item.name}</b></td>
+                        <td>{item.level}</td>
+                        {role === 'admin' && (
+                          <td>
+                            <div style={{ display: 'flex', gap: 7 }}>
+                              <button title="Edit" onClick={() => openSubjectEdit(item)} disabled={busy}>
+                                <Pencil size={14} />
+                              </button>
+                              <button title="Hapus" onClick={() => deleteSubject(item)} disabled={busy} style={{ background: '#dc2626' }}>
+                                <Trash2 size={14} />
+                              </button>
+                            </div>
+                          </td>
+                        )}
+                      </tr>
+                    ))}
+                    {filteredSubjects.length === 0 && (
+                      <tr>
+                        <td colSpan={role === 'admin' ? 5 : 4} style={{ textAlign: 'center', padding: 30 }}>
+                          {subjectSearch
+                            ? 'Mata pelajaran tidak ditemukan.'
+                            : 'Belum ada mata pelajaran. Silakan tambahkan.'}
+                        </td>
+                      </tr>
+                    )}
+                  </tbody>
+                </table>
+              </div>
+            )}
+
+            <button onClick={loadSubjects} disabled={subjectLoading || busy} style={{ marginTop: 15 }}>
+              Muat ulang data
+            </button>
+          </section>
+        )}
+
+        {/* FORM MATA PELAJARAN */}
+        {subjectModal && (
+          <div className="overlay">
+            <form className="dialog" onSubmit={saveSubject}>
+              <div className="heading">
+                <h2>{subjectEditing ? 'Edit Mata Pelajaran' : 'Tambah Mata Pelajaran'}</h2>
+                <button type="button" className="light" onClick={() => setSubjectModal(false)}>
+                  <X size={16} />
+                </button>
+              </div>
+
+              <div className="form">
+                <label>
+                  Kode Mata Pelajaran
+                  <input
+                    value={subjectForm.subject_code}
+                    onChange={e => setSubjectForm(v => ({ ...v, subject_code: e.target.value }))}
+                    placeholder="Contoh: MAT-01"
+                    style={inputStyle}
+                  />
+                </label>
+                <label>
+                  Nama Mata Pelajaran *
+                  <input
+                    value={subjectForm.name}
+                    onChange={e => setSubjectForm(v => ({ ...v, name: e.target.value }))}
+                    placeholder="Contoh: Matematika"
+                    required
+                    style={inputStyle}
+                  />
+                </label>
+                <label>
+                  Jenjang *
+                  <select
+                    value={subjectForm.level}
+                    onChange={e => setSubjectForm(v => ({ ...v, level: e.target.value }))}
+                    required
+                    style={inputStyle}
+                  >
+                    <option value="SD">SD</option>
+                    <option value="SMP">SMP</option>
+                    <option value="SMA">SMA</option>
+                    <option value="SMK">SMK</option>
+                  </select>
+                </label>
+              </div>
+
+              <div className="actions">
+                <button type="button" className="light" onClick={() => setSubjectModal(false)}>Batal</button>
+                <button type="submit" disabled={busy}>
+                  {busy ? 'Menyimpan...' : 'Simpan Mata Pelajaran'}
+                </button>
+              </div>
+            </form>
+          </div>
         )}
 
         {/* DATA KELAS */}
@@ -1307,7 +1588,7 @@ export default function App() {
           </div>
         )}
 
-        {page !== 'dashboard' && page !== 'teachers' && page !== 'academic_years' && page !== 'classes' && (
+        {page !== 'dashboard' && page !== 'teachers' && page !== 'academic_years' && page !== 'classes' && page !== 'subjects' && (
           <section>
             <h2>{title}</h2>
             <p>Modul ini akan diaktifkan pada tahap integrasi berikutnya.</p>
