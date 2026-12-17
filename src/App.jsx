@@ -40,6 +40,12 @@ export default function App() {
 
   const [teachers, setTeachers] = useState([]);
   const [subjects, setSubjects] = useState([]);
+  const [rooms, setRooms] = useState([]);
+  const [roomLoading, setRoomLoading] = useState(false);
+  const [roomSearch, setRoomSearch] = useState('');
+  const [roomModal, setRoomModal] = useState(false);
+  const [roomEditing, setRoomEditing] = useState(null);
+  const [roomForm, setRoomForm] = useState({ name: '', room_type: 'classroom', capacity: '', is_active: true });
   const [subjectLoading, setSubjectLoading] = useState(false);
   const [subjectSearch, setSubjectSearch] = useState('');
   const [subjectModal, setSubjectModal] = useState(false);
@@ -627,6 +633,92 @@ export default function App() {
     setBusy(false);
   }
 
+  // LOAD ROOMS
+  async function loadRooms() {
+    if (!school) return;
+    setRoomLoading(true);
+    setMessage('');
+    const { data, error } = await supabase
+      .from('rooms')
+      .select('id, name, room_type, capacity, is_active')
+      .eq('school_id', school.id)
+      .order('name', { ascending: true });
+    if (error) setMessage('Gagal mengambil data ruangan: ' + error.message);
+    else setRooms(data || []);
+    setRoomLoading(false);
+  }
+
+  useEffect(() => {
+    if (school && page === 'rooms') loadRooms();
+  }, [school, page]);
+
+  function openRoomAdd() {
+    setRoomEditing(null);
+    setRoomForm({ name: '', room_type: 'classroom', capacity: '', is_active: true });
+    setRoomModal(true);
+    setMessage('');
+  }
+
+  function openRoomEdit(item) {
+    setRoomEditing(item);
+    setRoomForm({
+      name: item.name || '',
+      room_type: item.room_type || 'classroom',
+      capacity: item.capacity ?? '',
+      is_active: item.is_active ?? true
+    });
+    setRoomModal(true);
+    setMessage('');
+  }
+
+  async function saveRoom(e) {
+    e.preventDefault();
+    if (role !== 'admin') return setMessage('Hanya admin sekolah yang dapat mengelola ruangan.');
+    if (!roomForm.name.trim()) return setMessage('Nama ruangan wajib diisi.');
+    const capacity = roomForm.capacity === '' ? null : Number(roomForm.capacity);
+    if (capacity !== null && (!Number.isInteger(capacity) || capacity < 0))
+      return setMessage('Kapasitas harus berupa bilangan bulat 0 atau lebih.');
+
+    setBusy(true);
+    setMessage('');
+    const payload = {
+      name: roomForm.name.trim(),
+      room_type: roomForm.room_type,
+      capacity,
+      is_active: roomForm.is_active
+    };
+    let error;
+    if (roomEditing) {
+      ({ error } = await supabase.from('rooms').update(payload)
+        .eq('id', roomEditing.id).eq('school_id', school.id));
+    } else {
+      ({ error } = await supabase.from('rooms').insert({ ...payload, school_id: school.id }));
+    }
+    if (error) setMessage('Gagal menyimpan ruangan: ' + error.message);
+    else {
+      setRoomModal(false);
+      setRoomEditing(null);
+      setMessage(roomEditing ? 'Data ruangan berhasil diperbarui.' : 'Ruangan berhasil ditambahkan.');
+      await loadRooms();
+    }
+    setBusy(false);
+  }
+
+  async function deleteRoom(item) {
+    if (role !== 'admin') return setMessage('Hanya admin sekolah yang dapat menghapus ruangan.');
+    if (!window.confirm(`Hapus ruangan ${item.name}?`)) return;
+    setBusy(true);
+    setMessage('');
+    const { error } = await supabase.from('rooms').delete()
+      .eq('id', item.id).eq('school_id', school.id);
+    if (error) setMessage('Gagal menghapus ruangan: ' + error.message);
+    else {
+      setMessage('Ruangan berhasil dihapus.');
+      await loadRooms();
+    }
+    setBusy(false);
+  }
+
   // LOAD SUBJECTS
   async function loadSubjects() {
     if (!school) return;
@@ -839,6 +931,11 @@ export default function App() {
     `${t.full_name} ${t.teacher_code || ''}`
       .toLowerCase()
       .includes(search.toLowerCase())
+  );
+
+  const filteredRooms = rooms.filter(item =>
+    `${item.name} ${item.room_type || ''} ${item.capacity ?? ''}`
+      .toLowerCase().includes(roomSearch.toLowerCase())
   );
 
   const filteredSubjects = subjects.filter(item =>
@@ -1077,6 +1174,70 @@ export default function App() {
                 <button type="submit" disabled={busy}>
                   {busy ? 'Menyimpan...' : 'Simpan Mata Pelajaran'}
                 </button>
+              </div>
+            </form>
+          </div>
+        )}
+
+        {/* DATA RUANGAN */}
+        {page === 'rooms' && (
+          <section>
+            <div className="heading">
+              <div>
+                <h2>Daftar Ruangan</h2>
+                <p>Total {rooms.length} ruangan terdaftar.</p>
+              </div>
+              {role === 'admin' && <button onClick={openRoomAdd}><Plus size={15} /> Tambah Ruangan</button>}
+            </div>
+            <div style={{ display: 'flex', alignItems: 'center', gap: 9, border: '1px solid #e2e8f0', borderRadius: 8, padding: '9px 12px', marginBottom: 18 }}>
+              <Search size={17} color="#64748b" />
+              <input value={roomSearch} onChange={e => setRoomSearch(e.target.value)} placeholder="Cari nama, jenis, atau kapasitas ruangan..." style={{ border: 0, outline: 0, width: '100%', fontSize: 12 }} />
+            </div>
+            {roomLoading ? <p>Memuat data ruangan...</p> : (
+              <div className="scroll">
+                <table>
+                  <thead><tr><th>No.</th><th>Nama Ruangan</th><th>Jenis</th><th>Kapasitas</th><th>Status</th>{role === 'admin' && <th>Aksi</th>}</tr></thead>
+                  <tbody>
+                    {filteredRooms.map((item, i) => (
+                      <tr key={item.id}>
+                        <td>{i + 1}</td><td><b>{item.name}</b></td>
+                        <td>{({ classroom: 'Ruang Kelas', laboratory: 'Laboratorium', practice: 'Ruang Praktik', other: 'Lainnya' })[item.room_type] || item.room_type || '-'}</td>
+                        <td>{item.capacity ?? '-'}</td>
+                        <td>{item.is_active ? 'Aktif' : 'Tidak aktif'}</td>
+                        {role === 'admin' && <td><div style={{ display: 'flex', gap: 7 }}>
+                          <button title="Edit" onClick={() => openRoomEdit(item)} disabled={busy}><Pencil size={14} /></button>
+                          <button title="Hapus" onClick={() => deleteRoom(item)} disabled={busy} style={{ background: '#dc2626' }}><Trash2 size={14} /></button>
+                        </div></td>}
+                      </tr>
+                    ))}
+                    {filteredRooms.length === 0 && <tr><td colSpan={role === 'admin' ? 6 : 5} style={{ textAlign: 'center', padding: 30 }}>{roomSearch ? 'Ruangan tidak ditemukan.' : 'Belum ada ruangan. Silakan tambahkan.'}</td></tr>}
+                  </tbody>
+                </table>
+              </div>
+            )}
+            <button onClick={loadRooms} disabled={roomLoading || busy} style={{ marginTop: 15 }}>Muat ulang data</button>
+          </section>
+        )}
+
+        {/* FORM RUANGAN */}
+        {roomModal && (
+          <div className="overlay">
+            <form className="dialog" onSubmit={saveRoom}>
+              <div className="heading">
+                <h2>{roomEditing ? 'Edit Ruangan' : 'Tambah Ruangan'}</h2>
+                <button type="button" className="light" onClick={() => setRoomModal(false)}><X size={16} /></button>
+              </div>
+              <div className="form">
+                <label>Nama Ruangan *<input value={roomForm.name} onChange={e => setRoomForm(v => ({ ...v, name: e.target.value }))} placeholder="Contoh: Ruang Kelas XI TJKT" required style={inputStyle} /></label>
+                <label>Jenis Ruangan *<select value={roomForm.room_type} onChange={e => setRoomForm(v => ({ ...v, room_type: e.target.value }))} style={inputStyle}>
+                  <option value="classroom">Ruang Kelas</option><option value="laboratory">Laboratorium</option><option value="practice">Ruang Praktik</option><option value="other">Lainnya</option>
+                </select></label>
+                <label>Kapasitas<input type="number" min="0" step="1" value={roomForm.capacity} onChange={e => setRoomForm(v => ({ ...v, capacity: e.target.value }))} placeholder="Jumlah siswa" style={inputStyle} /></label>
+                <label>Status<select value={String(roomForm.is_active)} onChange={e => setRoomForm(v => ({ ...v, is_active: e.target.value === 'true' }))} style={inputStyle}><option value="true">Aktif</option><option value="false">Tidak aktif</option></select></label>
+              </div>
+              <div className="actions">
+                <button type="button" className="light" onClick={() => setRoomModal(false)}>Batal</button>
+                <button type="submit" disabled={busy}>{busy ? 'Menyimpan...' : 'Simpan Ruangan'}</button>
               </div>
             </form>
           </div>
@@ -1588,7 +1749,7 @@ export default function App() {
           </div>
         )}
 
-        {page !== 'dashboard' && page !== 'teachers' && page !== 'academic_years' && page !== 'classes' && page !== 'subjects' && (
+        {page !== 'dashboard' && page !== 'teachers' && page !== 'academic_years' && page !== 'classes' && page !== 'subjects' && page !== 'rooms' && (
           <section>
             <h2>{title}</h2>
             <p>Modul ini akan diaktifkan pada tahap integrasi berikutnya.</p>
