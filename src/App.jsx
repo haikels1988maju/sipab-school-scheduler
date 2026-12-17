@@ -1022,6 +1022,20 @@ export default function App() {
           <div style={{ fontSize: 38 }}>◷</div>
           <h1>SIPAB</h1>
           <p>SMART SCHOOL SCHEDULER</p>
+          <img
+  src={`${import.meta.env.BASE_URL}profile-haikel.webp`}
+  alt="Haikel Sansur"
+  style={{
+    position: 'absolute',
+    top: '20px',
+    right: '20px',
+    width: '75px',
+    height: '75px',
+    borderRadius: '50%',
+    objectFit: 'cover',
+    border: '3px solid #2563eb'
+  }}
+/>
           <h2>Login Admin</h2>
 
           <label style={labelStyle}>Email</label>
@@ -1974,6 +1988,7 @@ const loginPageStyle = {
 
 const loginCardStyle = {
   background: 'white',
+  position: 'relative',
   width: '100%',
   maxWidth: 400,
   padding: 35,
