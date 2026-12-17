@@ -539,3 +539,29 @@ footer {
     grid-template-columns: 1fr;
   }
 }
+.developer-profile {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin-right: 20px;
+}
+
+.developer-profile img {
+  width: 46px;
+  height: 46px;
+  border-radius: 50%;
+  object-fit: cover;
+  border: 2px solid #2563eb;
+}
+
+.developer-profile strong {
+  display: block;
+  font-size: 13px;
+  color: #1e293b;
+}
+
+.developer-profile small {
+  display: block;
+  font-size: 10px;
+  color: #64748b;
+}
