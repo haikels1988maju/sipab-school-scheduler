@@ -46,6 +46,15 @@ export default function App() {
   const [roomModal, setRoomModal] = useState(false);
   const [roomEditing, setRoomEditing] = useState(null);
   const [roomForm, setRoomForm] = useState({ name: '', room_type: 'classroom', capacity: '', is_active: true });
+  const [schedules, setSchedules] = useState([]);
+  const [scheduleLoading, setScheduleLoading] = useState(false);
+  const [scheduleModal, setScheduleModal] = useState(false);
+  const [scheduleEditing, setScheduleEditing] = useState(null);
+  const [scheduleDay, setScheduleDay] = useState('1');
+  const [scheduleForm, setScheduleForm] = useState({
+    academic_year_id: '', class_group_id: '', subject_id: '', teacher_id: '',
+    room_id: '', day_of_week: '1', starts_at: '07:00', ends_at: '07:45', status: 'draft'
+  });
   const [subjectLoading, setSubjectLoading] = useState(false);
   const [subjectSearch, setSubjectSearch] = useState('');
   const [subjectModal, setSubjectModal] = useState(false);
@@ -185,6 +194,124 @@ export default function App() {
     loadDashboard();
     return () => { active = false; };
   }, [school]);
+
+  // LOAD SCHEDULES AND REQUIRED MASTER DATA
+  async function loadSchedules() {
+    if (!school) return;
+    setScheduleLoading(true);
+    setMessage('');
+    const results = await Promise.all([
+      supabase.from('schedules').select('id, academic_year_id, class_group_id, subject_id, teacher_id, room_id, day_of_week, starts_at, ends_at, status').eq('school_id', school.id).order('day_of_week').order('starts_at'),
+      supabase.from('academic_years').select('id, name, is_active').eq('school_id', school.id).order('starts_on', { ascending: false }),
+      supabase.from('class_groups').select('id, level, grade, group_name, academic_year_id').eq('school_id', school.id).order('grade'),
+      supabase.from('teachers').select('id, full_name, is_active').eq('school_id', school.id).eq('is_active', true).order('full_name'),
+      supabase.from('subjects').select('id, name, level').eq('school_id', school.id).order('name'),
+      supabase.from('rooms').select('id, name, room_type, is_active').eq('school_id', school.id).eq('is_active', true).order('name')
+    ]);
+    const errorAt = results.findIndex(x => x.error);
+    if (errorAt >= 0) {
+      setMessage('Gagal mengambil data jadwal: ' + results[errorAt].error.message);
+    } else {
+      setSchedules(results[0].data || []);
+      setAcademicYears(results[1].data || []);
+      setClassGroups(results[2].data || []);
+      setTeachers(results[3].data || []);
+      setSubjects(results[4].data || []);
+      setRooms(results[5].data || []);
+      const activeYear = (results[1].data || []).find(x => x.is_active) || (results[1].data || [])[0];
+      const firstClass = (results[2].data || []).find(x => !activeYear || x.academic_year_id === activeYear.id);
+      setScheduleForm(v => ({ ...v, academic_year_id: v.academic_year_id || activeYear?.id || '', class_group_id: v.class_group_id || firstClass?.id || '' }));
+    }
+    setScheduleLoading(false);
+  }
+
+  useEffect(() => {
+    if (school && page === 'schedule') loadSchedules();
+  }, [school, page]);
+
+  function openScheduleAdd(day = '1') {
+    const year = academicYears.find(x => x.is_active) || academicYears[0];
+    const cls = classGroups.find(x => !year || x.academic_year_id === year.id);
+    setScheduleEditing(null);
+    setScheduleForm({
+      academic_year_id: year?.id || '', class_group_id: cls?.id || '',
+      subject_id: '', teacher_id: '', room_id: '', day_of_week: String(day),
+      starts_at: '07:00', ends_at: '07:45', status: 'draft'
+    });
+    setScheduleModal(true);
+    setMessage('');
+  }
+
+  function openScheduleEdit(item) {
+    setScheduleEditing(item);
+    setScheduleForm({
+      academic_year_id: item.academic_year_id, class_group_id: item.class_group_id,
+      subject_id: item.subject_id, teacher_id: item.teacher_id, room_id: item.room_id || '',
+      day_of_week: String(item.day_of_week), starts_at: item.starts_at?.slice(0,5) || '07:00',
+      ends_at: item.ends_at?.slice(0,5) || '07:45', status: item.status || 'draft'
+    });
+    setScheduleModal(true);
+    setMessage('');
+  }
+
+  async function saveSchedule(e) {
+    e.preventDefault();
+    if (!scheduleForm.academic_year_id || !scheduleForm.class_group_id || !scheduleForm.subject_id || !scheduleForm.teacher_id) {
+      setMessage('Tahun akademik, kelas, mata pelajaran, dan guru wajib dipilih.'); return;
+    }
+    if (scheduleForm.ends_at <= scheduleForm.starts_at) {
+      setMessage('Jam selesai harus lebih besar dari jam mulai.'); return;
+    }
+    const start = scheduleForm.starts_at;
+    const end = scheduleForm.ends_at;
+    const overlaps = schedules.filter(x => x.id !== scheduleEditing?.id &&
+      x.academic_year_id === scheduleForm.academic_year_id &&
+      Number(x.day_of_week) === Number(scheduleForm.day_of_week) &&
+      x.starts_at < end && x.ends_at > start);
+    const conflicts = overlaps.filter(x =>
+      x.teacher_id === scheduleForm.teacher_id ||
+      x.class_group_id === scheduleForm.class_group_id ||
+      (scheduleForm.room_id && x.room_id === scheduleForm.room_id));
+    if (conflicts.length) {
+      const types = [];
+      if (conflicts.some(x => x.teacher_id === scheduleForm.teacher_id)) types.push('guru');
+      if (conflicts.some(x => x.class_group_id === scheduleForm.class_group_id)) types.push('kelas');
+      if (scheduleForm.room_id && conflicts.some(x => x.room_id === scheduleForm.room_id)) types.push('ruangan');
+      setMessage('Jadwal bentrok pada ' + types.join(', ') + '. Pilih jam atau sumber daya lain.'); return;
+    }
+    setBusy(true); setMessage('');
+    const payload = {
+      academic_year_id: scheduleForm.academic_year_id,
+      class_group_id: scheduleForm.class_group_id,
+      subject_id: scheduleForm.subject_id,
+      teacher_id: scheduleForm.teacher_id,
+      room_id: scheduleForm.room_id || null,
+      day_of_week: Number(scheduleForm.day_of_week),
+      starts_at: start, ends_at: end, status: scheduleForm.status
+    };
+    let error;
+    if (scheduleEditing) {
+      ({ error } = await supabase.from('schedules').update(payload).eq('id', scheduleEditing.id).eq('school_id', school.id));
+    } else {
+      ({ error } = await supabase.from('schedules').insert({ ...payload, school_id: school.id, created_by: user.id }));
+    }
+    if (error) setMessage('Gagal menyimpan jadwal: ' + error.message);
+    else { setScheduleModal(false); setMessage(scheduleEditing ? 'Jadwal berhasil diperbarui.' : 'Jadwal berhasil ditambahkan.'); await loadSchedules(); }
+    setBusy(false);
+  }
+
+  async function deleteSchedule(item) {
+    if (role !== 'admin') return setMessage('Hanya admin yang dapat menghapus jadwal.');
+    if (!window.confirm('Hapus jadwal ini?')) return;
+    setBusy(true);
+    const { error } = await supabase.from('schedules').delete().eq('id', item.id).eq('school_id', school.id);
+    if (error) setMessage('Gagal menghapus jadwal: ' + error.message);
+    else { setMessage('Jadwal berhasil dihapus.'); await loadSchedules(); }
+    setBusy(false);
+  }
+
+  const scheduleDays = ['Senin', 'Selasa', 'Rabu', 'Kamis', 'Jumat'];
+  const scheduleName = (list, id, field) => list.find(x => x.id === id)?.[field] || '-';
 
   // LOAD TEACHERS
   async function loadTeachers() {
@@ -1749,7 +1876,62 @@ export default function App() {
           </div>
         )}
 
-        {page !== 'dashboard' && page !== 'teachers' && page !== 'academic_years' && page !== 'classes' && page !== 'subjects' && page !== 'rooms' && (
+        {/* JADWAL PELAJARAN */}
+        {page === 'schedule' && (
+          <section>
+            <div className="heading">
+              <div><h2>Daftar Jadwal Pelajaran</h2><p>Total {schedules.length} sesi pembelajaran.</p></div>
+              {role === 'admin' && <button onClick={() => openScheduleAdd()}><Plus size={15} /> Tambah Jadwal</button>}
+            </div>
+            {scheduleLoading ? <p>Memuat jadwal...</p> : (
+              <div className="scroll">
+                <table>
+                  <thead><tr><th>No.</th><th>Hari</th><th>Jam</th><th>Tahun Akademik</th><th>Kelas</th><th>Mata Pelajaran</th><th>Guru</th><th>Ruangan</th><th>Status</th>{role === 'admin' && <th>Aksi</th>}</tr></thead>
+                  <tbody>
+                    {schedules.map((item, i) => (
+                      <tr key={item.id}>
+                        <td>{i + 1}</td><td>{scheduleDays[item.day_of_week - 1] || '-'}</td>
+                        <td>{item.starts_at?.slice(0,5)}–{item.ends_at?.slice(0,5)}</td>
+                        <td>{academicYearName(item.academic_year_id)}</td>
+                        <td>{(() => { const c = classGroups.find(x => x.id === item.class_group_id); return c ? `${c.level} ${c.grade} ${c.group_name}` : '-'; })()}</td>
+                        <td>{scheduleName(subjects, item.subject_id, 'name')}</td>
+                        <td>{scheduleName(teachers, item.teacher_id, 'full_name')}</td>
+                        <td>{scheduleName(rooms, item.room_id, 'name')}</td>
+                        <td>{item.status === 'published' ? 'Terbit' : 'Draft'}</td>
+                        {role === 'admin' && <td><div style={{display:'flex',gap:6}}><button title="Edit" onClick={() => openScheduleEdit(item)}><Pencil size={14}/></button><button title="Hapus" onClick={() => deleteSchedule(item)} style={{background:'#dc2626'}}><Trash2 size={14}/></button></div></td>}
+                      </tr>
+                    ))}
+                    {schedules.length === 0 && <tr><td colSpan={role === 'admin' ? 10 : 9} style={{textAlign:'center',padding:28}}>Belum ada jadwal. Silakan tambahkan jadwal pertama.</td></tr>}
+                  </tbody>
+                </table>
+              </div>
+            )}
+            <button onClick={loadSchedules} disabled={scheduleLoading || busy} style={{marginTop:15}}>Muat ulang data</button>
+          </section>
+        )}
+
+        {scheduleModal && (
+          <div className="overlay">
+            <form className="dialog" onSubmit={saveSchedule}>
+              <div className="heading"><h2>{scheduleEditing ? 'Edit Jadwal' : 'Tambah Jadwal'}</h2><button type="button" className="light" onClick={() => setScheduleModal(false)}><X size={16}/></button></div>
+              <div className="form">
+                <label>Tahun Akademik *<select required value={scheduleForm.academic_year_id} onChange={e => setScheduleForm(v => ({...v,academic_year_id:e.target.value}))} style={inputStyle}><option value="">Pilih tahun akademik</option>{academicYears.map(x => <option key={x.id} value={x.id}>{x.name}{x.is_active ? ' (Aktif)' : ''}</option>)}</select></label>
+                <label>Kelas *<select required value={scheduleForm.class_group_id} onChange={e => setScheduleForm(v => ({...v,class_group_id:e.target.value,subject_id:''}))} style={inputStyle}><option value="">Pilih kelas</option>{classGroups.filter(x => !scheduleForm.academic_year_id || x.academic_year_id === scheduleForm.academic_year_id).map(x => <option key={x.id} value={x.id}>{x.level} {x.grade} {x.group_name}</option>)}</select></label>
+                <label>Mata Pelajaran *<select required value={scheduleForm.subject_id} onChange={e => setScheduleForm(v => ({...v,subject_id:e.target.value}))} style={inputStyle}><option value="">Pilih mata pelajaran</option>{subjects.filter(x => {const c=classGroups.find(y=>y.id===scheduleForm.class_group_id);return !c || x.level===c.level;}).map(x => <option key={x.id} value={x.id}>{x.name}</option>)}</select></label>
+                <label>Guru *<select required value={scheduleForm.teacher_id} onChange={e => setScheduleForm(v => ({...v,teacher_id:e.target.value}))} style={inputStyle}><option value="">Pilih guru</option>{teachers.map(x => <option key={x.id} value={x.id}>{x.full_name}</option>)}</select></label>
+                <label>Ruangan<select value={scheduleForm.room_id} onChange={e => setScheduleForm(v => ({...v,room_id:e.target.value}))} style={inputStyle}><option value="">Belum ditentukan</option>{rooms.map(x => <option key={x.id} value={x.id}>{x.name}</option>)}</select></label>
+                <label>Hari *<select value={scheduleForm.day_of_week} onChange={e => setScheduleForm(v => ({...v,day_of_week:e.target.value}))} style={inputStyle}>{scheduleDays.map((x,i)=><option key={i} value={i+1}>{x}</option>)}</select></label>
+                <label>Jam Mulai *<input type="time" required value={scheduleForm.starts_at} onChange={e => setScheduleForm(v => ({...v,starts_at:e.target.value}))} style={inputStyle}/></label>
+                <label>Jam Selesai *<input type="time" required value={scheduleForm.ends_at} onChange={e => setScheduleForm(v => ({...v,ends_at:e.target.value}))} style={inputStyle}/></label>
+                <label>Status<select value={scheduleForm.status} onChange={e => setScheduleForm(v => ({...v,status:e.target.value}))} style={inputStyle}><option value="draft">Draft</option><option value="published">Terbit</option></select></label>
+              </div>
+              <p style={{fontSize:11,color:'#64748b'}}>Sistem memeriksa bentrok guru, kelas, dan ruangan pada hari serta jam yang sama.</p>
+              <div className="actions"><button type="button" className="light" onClick={() => setScheduleModal(false)}>Batal</button><button type="submit" disabled={busy}>{busy ? 'Menyimpan...' : 'Simpan Jadwal'}</button></div>
+            </form>
+          </div>
+        )}
+
+        {page !== 'dashboard' && page !== 'teachers' && page !== 'academic_years' && page !== 'classes' && page !== 'subjects' && page !== 'rooms' && page !== 'schedule' && (
           <section>
             <h2>{title}</h2>
             <p>Modul ini akan diaktifkan pada tahap integrasi berikutnya.</p>
