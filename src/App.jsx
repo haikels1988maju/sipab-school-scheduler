@@ -1116,6 +1116,16 @@ export default function App() {
             <h1>{title}</h1>
             <p>{school.name}</p>
           </div>
+          <div className="developer-profile">
+  <img
+    src={`${import.meta.env.BASE_URL}profile-haikel.webp`}
+    alt="Haikel Sansur"
+  />
+  <div>
+    <strong>Haikel Sansur</strong>
+    <small>Founder & Developer SIPAB</small>
+  </div>
+</div>
           <button onClick={handleLogout}>
             <LogOut size={15} /> Keluar
           </button>
