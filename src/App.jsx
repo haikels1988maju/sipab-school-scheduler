@@ -1,4 +1,3 @@
-
 import React, { useEffect, useState } from 'react';
 import { supabase } from './supabase';
 import {
@@ -34,6 +33,14 @@ export default function App() {
   });
 
   const [teachers, setTeachers] = useState([]);
+  const [classGroups, setClassGroups] = useState([]);
+  const [classLoading, setClassLoading] = useState(false);
+  const [classSearch, setClassSearch] = useState('');
+  const [classModal, setClassModal] = useState(false);
+  const [classEditing, setClassEditing] = useState(null);
+  const [classForm, setClassForm] = useState({
+    academic_year_id: '', level: 'SMP', grade: '', group_name: '', student_count: 0
+  });
   const [academicYears, setAcademicYears] = useState([]);
   const [academicYearLoading, setAcademicYearLoading] = useState(false);
   const [academicSearch, setAcademicSearch] = useState('');
@@ -214,6 +221,168 @@ export default function App() {
   useEffect(() => {
     if (school && page === 'academic_years') loadAcademicYears();
   }, [school, page]);
+
+  // LOAD CLASS GROUPS
+  async function loadClassGroups() {
+    if (!school) return;
+
+    setClassLoading(true);
+    setMessage('');
+
+    const [classResult, yearResult] = await Promise.all([
+      supabase
+        .from('class_groups')
+        .select('id, academic_year_id, level, grade, group_name, student_count')
+        .eq('school_id', school.id)
+        .order('level', { ascending: true })
+        .order('grade', { ascending: true })
+        .order('group_name', { ascending: true }),
+      supabase
+        .from('academic_years')
+        .select('id, name, is_active')
+        .eq('school_id', school.id)
+        .order('starts_on', { ascending: false })
+    ]);
+
+    if (classResult.error) {
+      setMessage('Gagal mengambil data kelas: ' + classResult.error.message);
+    } else {
+      setClassGroups(classResult.data || []);
+    }
+
+    if (yearResult.error) {
+      setMessage('Gagal mengambil tahun akademik: ' + yearResult.error.message);
+    } else {
+      setAcademicYears(yearResult.data || []);
+    }
+
+    setClassLoading(false);
+  }
+
+  useEffect(() => {
+    if (school && page === 'classes') loadClassGroups();
+  }, [school, page]);
+
+  function openClassAdd() {
+    const activeYear = academicYears.find(item => item.is_active);
+    setClassEditing(null);
+    setClassForm({
+      academic_year_id: activeYear?.id || academicYears[0]?.id || '',
+      level: 'SMP',
+      grade: '',
+      group_name: '',
+      student_count: 0
+    });
+    setClassModal(true);
+    setMessage('');
+  }
+
+  function openClassEdit(item) {
+    setClassEditing(item);
+    setClassForm({
+      academic_year_id: item.academic_year_id || '',
+      level: item.level || 'SMP',
+      grade: item.grade || '',
+      group_name: item.group_name || '',
+      student_count: item.student_count ?? 0
+    });
+    setClassModal(true);
+    setMessage('');
+  }
+
+  async function saveClassGroup(e) {
+    e.preventDefault();
+
+    if (role !== 'admin') {
+      setMessage('Hanya admin sekolah yang dapat mengelola data kelas.');
+      return;
+    }
+
+    if (!classForm.academic_year_id || !classForm.grade.trim() || !classForm.group_name.trim()) {
+      setMessage('Tahun akademik, tingkat, dan nama rombel wajib diisi.');
+      return;
+    }
+
+    const studentCount = Number(classForm.student_count);
+    if (!Number.isInteger(studentCount) || studentCount < 0) {
+      setMessage('Jumlah siswa harus berupa bilangan bulat nol atau lebih.');
+      return;
+    }
+
+    setBusy(true);
+    setMessage('');
+
+    const payload = {
+      academic_year_id: classForm.academic_year_id,
+      level: classForm.level,
+      grade: classForm.grade.trim(),
+      group_name: classForm.group_name.trim(),
+      student_count: studentCount
+    };
+
+    let error;
+    if (classEditing) {
+      ({ error } = await supabase
+        .from('class_groups')
+        .update(payload)
+        .eq('id', classEditing.id)
+        .eq('school_id', school.id));
+    } else {
+      ({ error } = await supabase
+        .from('class_groups')
+        .insert({ ...payload, school_id: school.id }));
+    }
+
+    if (error) {
+      setMessage('Gagal menyimpan data kelas: ' + error.message);
+    } else {
+      setClassModal(false);
+      setClassEditing(null);
+      setMessage(classEditing ? 'Data kelas berhasil diperbarui.' : 'Data kelas berhasil ditambahkan.');
+      await loadClassGroups();
+
+      const { count } = await supabase
+        .from('class_groups')
+        .select('*', { count: 'exact', head: true })
+        .eq('school_id', school.id);
+      setCounts(v => ({ ...v, classes: count ?? 0 }));
+    }
+
+    setBusy(false);
+  }
+
+  async function deleteClassGroup(item) {
+    if (role !== 'admin') {
+      setMessage('Hanya admin sekolah yang dapat menghapus data kelas.');
+      return;
+    }
+
+    if (!window.confirm(`Hapus kelas ${item.level} ${item.grade} ${item.group_name}?`)) return;
+
+    setBusy(true);
+    setMessage('');
+
+    const { error } = await supabase
+      .from('class_groups')
+      .delete()
+      .eq('id', item.id)
+      .eq('school_id', school.id);
+
+    if (error) {
+      setMessage('Gagal menghapus data kelas: ' + error.message);
+    } else {
+      setMessage('Data kelas berhasil dihapus.');
+      await loadClassGroups();
+
+      const { count } = await supabase
+        .from('class_groups')
+        .select('*', { count: 'exact', head: true })
+        .eq('school_id', school.id);
+      setCounts(v => ({ ...v, classes: count ?? 0 }));
+    }
+
+    setBusy(false);
+  }
 
   function openAcademicAdd() {
     setAcademicEditing(null);
@@ -542,6 +711,15 @@ export default function App() {
     item.name.toLowerCase().includes(academicSearch.toLowerCase())
   );
 
+  const filteredClassGroups = classGroups.filter(item =>
+    `${item.level} ${item.grade} ${item.group_name}`
+      .toLowerCase()
+      .includes(classSearch.toLowerCase())
+  );
+
+  const academicYearName = id =>
+    academicYears.find(item => item.id === id)?.name || '-';
+
   return (
     <div className="app">
       <aside>
@@ -621,6 +799,179 @@ export default function App() {
               <p><b>Status koneksi:</b> Terhubung</p>
             </section>
           </>
+        )}
+
+        {/* DATA KELAS */}
+        {page === 'classes' && (
+          <section>
+            <div className="heading">
+              <div>
+                <h2>Daftar Kelas / Rombel</h2>
+                <p>Total {classGroups.length} rombongan belajar terdaftar.</p>
+              </div>
+              {role === 'admin' && (
+                <button onClick={openClassAdd}>
+                  <Plus size={15} /> Tambah Kelas
+                </button>
+              )}
+            </div>
+
+            <div style={{
+              display: 'flex', alignItems: 'center', gap: 9,
+              border: '1px solid #e2e8f0', borderRadius: 8,
+              padding: '9px 12px', marginBottom: 18
+            }}>
+              <Search size={17} color="#64748b" />
+              <input
+                value={classSearch}
+                onChange={e => setClassSearch(e.target.value)}
+                placeholder="Cari jenjang, tingkat, atau nama rombel..."
+                style={{ border: 0, outline: 0, width: '100%', fontSize: 12 }}
+              />
+            </div>
+
+            {classLoading ? (
+              <p>Memuat data kelas...</p>
+            ) : (
+              <div className="scroll">
+                <table>
+                  <thead>
+                    <tr>
+                      <th>No.</th>
+                      <th>Tahun Akademik</th>
+                      <th>Jenjang</th>
+                      <th>Tingkat</th>
+                      <th>Nama Rombel</th>
+                      <th>Jumlah Siswa</th>
+                      {role === 'admin' && <th>Aksi</th>}
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {filteredClassGroups.map((item, i) => (
+                      <tr key={item.id}>
+                        <td>{i + 1}</td>
+                        <td>{academicYearName(item.academic_year_id)}</td>
+                        <td>{item.level}</td>
+                        <td>{item.grade}</td>
+                        <td><b>{item.group_name}</b></td>
+                        <td>{item.student_count ?? 0}</td>
+                        {role === 'admin' && (
+                          <td>
+                            <div style={{ display: 'flex', gap: 7 }}>
+                              <button title="Edit" onClick={() => openClassEdit(item)} disabled={busy}>
+                                <Pencil size={14} />
+                              </button>
+                              <button title="Hapus" onClick={() => deleteClassGroup(item)} disabled={busy} style={{ background: '#dc2626' }}>
+                                <Trash2 size={14} />
+                              </button>
+                            </div>
+                          </td>
+                        )}
+                      </tr>
+                    ))}
+                    {filteredClassGroups.length === 0 && (
+                      <tr>
+                        <td colSpan={role === 'admin' ? 7 : 6} style={{ textAlign: 'center', padding: 30 }}>
+                          {classSearch ? 'Kelas tidak ditemukan.' : 'Belum ada data kelas. Silakan tambahkan.'}
+                        </td>
+                      </tr>
+                    )}
+                  </tbody>
+                </table>
+              </div>
+            )}
+
+            <button onClick={loadClassGroups} disabled={classLoading || busy} style={{ marginTop: 15 }}>
+              Muat ulang data
+            </button>
+          </section>
+        )}
+
+        {/* FORM DATA KELAS */}
+        {classModal && (
+          <div className="overlay">
+            <form className="dialog" onSubmit={saveClassGroup}>
+              <div className="heading">
+                <h2>{classEditing ? 'Edit Data Kelas' : 'Tambah Kelas Baru'}</h2>
+                <button type="button" className="light" onClick={() => setClassModal(false)}>
+                  <X size={16} />
+                </button>
+              </div>
+              <div className="form">
+                <label>
+                  Tahun Akademik *
+                  <select
+                    value={classForm.academic_year_id}
+                    onChange={e => setClassForm(v => ({ ...v, academic_year_id: e.target.value }))}
+                    required
+                    style={inputStyle}
+                  >
+                    <option value="">Pilih tahun akademik</option>
+                    {academicYears.map(item => (
+                      <option key={item.id} value={item.id}>
+                        {item.name}{item.is_active ? ' (Aktif)' : ''}
+                      </option>
+                    ))}
+                  </select>
+                </label>
+                <label>
+                  Jenjang *
+                  <select
+                    value={classForm.level}
+                    onChange={e => setClassForm(v => ({ ...v, level: e.target.value }))}
+                    required
+                    style={inputStyle}
+                  >
+                    <option value="SD">SD</option>
+                    <option value="SMP">SMP</option>
+                    <option value="SMA">SMA</option>
+                  </select>
+                </label>
+                <label>
+                  Tingkat *
+                  <input
+                    value={classForm.grade}
+                    onChange={e => setClassForm(v => ({ ...v, grade: e.target.value }))}
+                    placeholder="Contoh: VII atau X"
+                    required
+                    style={inputStyle}
+                  />
+                </label>
+                <label>
+                  Nama Rombel *
+                  <input
+                    value={classForm.group_name}
+                    onChange={e => setClassForm(v => ({ ...v, group_name: e.target.value }))}
+                    placeholder="Contoh: A atau VII A"
+                    required
+                    style={inputStyle}
+                  />
+                </label>
+                <label>
+                  Jumlah Siswa
+                  <input
+                    type="number"
+                    min="0"
+                    step="1"
+                    value={classForm.student_count}
+                    onChange={e => setClassForm(v => ({ ...v, student_count: e.target.value }))}
+                    style={inputStyle}
+                  />
+                </label>
+              </div>
+              {academicYears.length === 0 && (
+                <p style={{ color: '#b45309', fontSize: 11 }}>
+                  Tambahkan tahun akademik terlebih dahulu sebelum membuat kelas.
+                </p>
+              )}
+              <div className="actions">
+                <button type="button" className="light" onClick={() => setClassModal(false)}>Batal</button>
+                <button type="submit" disabled={busy || academicYears.length === 0}>
+                  {busy ? 'Menyimpan...' : 'Simpan Data Kelas'}
+                </button>
+              </div>
+            </form>
+          </div>
         )}
 
         {/* TAHUN AKADEMIK */}
@@ -955,7 +1306,7 @@ export default function App() {
           </div>
         )}
 
-        {page !== 'dashboard' && page !== 'teachers' && page !== 'academic_years' && (
+        {page !== 'dashboard' && page !== 'teachers' && page !== 'academic_years' && page !== 'classes' && (
           <section>
             <h2>{title}</h2>
             <p>Modul ini akan diaktifkan pada tahap integrasi berikutnya.</p>
